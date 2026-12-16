@@ -1,6 +1,7 @@
 from fastapi import FastAPI
 from pydantic import BaseModel
 from database import connection
+import bcrypt
 
 app = FastAPI()
 
@@ -10,15 +11,22 @@ class Student(BaseModel):
     password: str
     course: str
 
-# Login model
+
 class Login(BaseModel):
     email: str
     password: str
 
-# Registration API
+
 @app.post("/register")
 def register_student(student: Student):
+
     cursor = connection.cursor()
+    # Hash the password -----
+    hashed_password = bcrypt.hashpw(
+        student.password.encode('utf-8'),
+        bcrypt.gensalt() 
+    )
+
     query = """
     INSERT INTO students (name, email, password, course)
     VALUES (%s, %s, %s, %s)
@@ -26,7 +34,7 @@ def register_student(student: Student):
     values = (
         student.name,
         student.email,
-        student.password,
+        hashed_password.decode('utf-8'),
         student.course
     )
     cursor.execute(query, values)
@@ -39,31 +47,29 @@ def register_student(student: Student):
 @app.post("/login")
 def login_student(student: Login):
     cursor = connection.cursor()
-    query = """
-    SELECT * FROM students
-    WHERE email = %s AND password = %s
-    """
-    values = (
-        student.email,
-        student.password
-    )
-    cursor.execute(query, values)
+    query = "SELECT * FROM students WHERE email = %s"
+    cursor.execute(query, (student.email,))
     result = cursor.fetchone()
     cursor.close()
     if result:
-        return {
-            "message": "Login successful",
-            "student_name": result[1]
-        }
-    else:
-        return {
-            "message": "Invalid email or password"
-        }
+        # Verify password
+        if bcrypt.checkpw(
+            student.password.encode('utf-8'),
+            result[3].encode('utf-8')
+        ):
+            return {
+                "message": "Login successful",
+                "student_name": result[1]
+            }
+    return {
+        "message": "Invalid email or password"
+    }
 
+# Display students API
 @app.get("/students")
 def get_students():
     cursor = connection.cursor(dictionary=True)
-    query = "SELECT * FROM students"
+    query = "SELECT id, name, email, course FROM students"
     cursor.execute(query)
     result = cursor.fetchall()
     cursor.close()
